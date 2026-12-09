@@ -15,13 +15,6 @@
   "write-request 0x1200+24": 5
  },
  "sensors": {
-  "demand_mode": {
-   "published": 5,
-   "first": 5.0,
-   "last": 5.0,
-   "min": 5.0,
-   "max": 5.0
-  },
   "compressor_speed_command": {
    "published": 5,
    "first": 0.0,
@@ -35,13 +28,6 @@
    "last": 79.7,
    "min": 79.7,
    "max": 80.0
-  },
-  "episode_active": {
-   "published": 5,
-   "first": 1.0,
-   "last": 1.0,
-   "min": 1.0,
-   "max": 1.0
   },
   "condensor_inlet_temp": {
    "published": 5,
@@ -64,13 +50,6 @@
    "min": 1204.0,
    "max": 1209.0
   },
-  "hot_water_mode_active": {
-   "published": 5,
-   "first": 0.0,
-   "last": 0.0,
-   "min": 0.0,
-   "max": 0.0
-  },
   "heat_output": {
    "published": 5,
    "first": 601.0,
@@ -78,33 +57,12 @@
    "min": 600.0,
    "max": 1044.0
   },
-  "reinitialise_flag": {
-   "published": 5,
-   "first": 0.0,
-   "last": 0.0,
-   "min": 0.0,
-   "max": 0.0
-  },
   "flow_return_calibration": {
    "published": 5,
    "first": 0.0,
    "last": 0.0,
    "min": 0.0,
    "max": 0.0
-  },
-  "silent_mode_active": {
-   "published": 5,
-   "first": 0.0,
-   "last": 0.0,
-   "min": 0.0,
-   "max": 0.0
-  },
-  "outdoor_mode": {
-   "published": 5,
-   "first": 5.0,
-   "last": 5.0,
-   "min": 5.0,
-   "max": 5.0
   },
   "building_circuit_flow_target": {
    "published": 5,
@@ -126,20 +84,6 @@
    "last": 0.0,
    "min": 0.0,
    "max": 0.0
-  },
-  "test_program": {
-   "published": 5,
-   "first": 0.0,
-   "last": 0.0,
-   "min": 0.0,
-   "max": 0.0
-  },
-  "defrost_sequence": {
-   "published": 5,
-   "first": 1.0,
-   "last": 1.0,
-   "min": 1.0,
-   "max": 1.0
   },
   "compressor_inlet_temp": {
    "published": 5,
@@ -225,13 +169,6 @@
    "min": 0.0,
    "max": 0.0
   },
-  "run_phase": {
-   "published": 5,
-   "first": 0.0,
-   "last": 0.0,
-   "min": 0.0,
-   "max": 0.0
-  },
   "compressor_power": {
    "published": 5,
    "first": 481.0,
@@ -253,13 +190,6 @@
    "min": 0.4,
    "max": 2.1
   },
-  "fault_code": {
-   "published": 5,
-   "first": 65535.0,
-   "last": 65535.0,
-   "min": 65535.0,
-   "max": 65535.0
-  },
   "electric_power_consumption": {
    "published": 5,
    "first": 487.0,
@@ -280,13 +210,6 @@
    "last": 510.0,
    "min": 510.0,
    "max": 510.0
-  },
-  "lockout_flag": {
-   "published": 5,
-   "first": 0.0,
-   "last": 0.0,
-   "min": 0.0,
-   "max": 0.0
   },
   "compressor_speed_target": {
    "published": 5,
@@ -337,13 +260,6 @@
    "min": 100.0,
    "max": 100.0
   },
-  "defrost_active": {
-   "published": 5,
-   "first": 0.0,
-   "last": 1.0,
-   "min": 0.0,
-   "max": 1.0
-  },
   "derated_temp_ceiling": {
    "published": 5,
    "first": 59.625,
@@ -357,13 +273,6 @@
    "last": 2.0,
    "min": 2.0,
    "max": 2.0
-  },
-  "demand_state": {
-   "published": 5,
-   "first": 6.0,
-   "last": 7.0,
-   "min": 6.0,
-   "max": 7.0
   },
   "compressor_speed_stable_time": {
    "published": 5,
@@ -427,6 +336,130 @@
    "last": 205.0,
    "min": 205.0,
    "max": 205.0
+  },
+  "episode_active": {
+   "published": 1,
+   "first": 1.0,
+   "last": 1.0,
+   "min": 1.0,
+   "max": 1.0
+  },
+  "hot_water_mode_active": {
+   "published": 1,
+   "first": 0.0,
+   "last": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "reinitialise_flag": {
+   "published": 1,
+   "first": 0.0,
+   "last": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "silent_mode_active": {
+   "published": 1,
+   "first": 0.0,
+   "last": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "defrost_sequence": {
+   "published": 1,
+   "first": 1.0,
+   "last": 1.0,
+   "min": 1.0,
+   "max": 1.0
+  },
+  "lockout_flag": {
+   "published": 1,
+   "first": 0.0,
+   "last": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "defrost_active": {
+   "published": 2,
+   "first": 0.0,
+   "last": 1.0,
+   "min": 0.0,
+   "max": 1.0
+  }
+ },
+ "texts": {
+  "demand_mode": {
+   "published": 1,
+   "first": "Defrost",
+   "last": "Defrost",
+   "seen": [
+    "Defrost"
+   ]
+  },
+  "serial_number": {
+   "published": 1,
+   "first": "0000000000000000000000000000",
+   "last": "0000000000000000000000000000",
+   "seen": [
+    "0000000000000000000000000000"
+   ]
+  },
+  "outdoor_mode": {
+   "published": 1,
+   "first": "Defrost",
+   "last": "Defrost",
+   "seen": [
+    "Defrost"
+   ]
+  },
+  "test_program": {
+   "published": 1,
+   "first": "Off",
+   "last": "Off",
+   "seen": [
+    "Off"
+   ]
+  },
+  "run_phase": {
+   "published": 1,
+   "first": "Idle",
+   "last": "Idle",
+   "seen": [
+    "Idle"
+   ]
+  },
+  "fault_code": {
+   "published": 1,
+   "first": "No fault",
+   "last": "No fault",
+   "seen": [
+    "No fault"
+   ]
+  },
+  "demand_state": {
+   "published": 2,
+   "first": "Defrost: valve reversing",
+   "last": "Defrost: melt",
+   "seen": [
+    "Defrost: melt",
+    "Defrost: valve reversing"
+   ]
+  },
+  "compressor_ramp_state": {
+   "published": 1,
+   "first": "At speed",
+   "last": "At speed",
+   "seen": [
+    "At speed"
+   ]
+  },
+  "firmware_version": {
+   "published": 1,
+   "first": "405.3.3",
+   "last": "405.3.3",
+   "seen": [
+    "405.3.3"
+   ]
   }
  },
  "never_published": [

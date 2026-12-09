@@ -5,6 +5,7 @@
 //
 //   S 2007 D2C            register a sensor (index = order of S lines)
 //   T 214E COMPRESSOR_RAMP_STATE   register a text sensor (own index space)
+//   Y 2131                register a binary sensor (own index space)
 //   B 01 03 20 00 00 22   feed bytes; the clock advances one 19200-baud
 //                         character time (573 us) per byte
 //   I 150000              advance the clock (bus idle)
@@ -17,6 +18,7 @@
 //
 //   P <sensor index> <value>
 //   X <text sensor index> <text>
+//   Q <binary sensor index> <0|1>
 //   L <level> <message>
 
 #include <cstdarg>
@@ -96,6 +98,16 @@ AroThermModbus::TextKind parse_kind(const std::string &s) {
     return AroThermModbus::TextKind::COMPRESSOR_RAMP_STATE;
   if (s == "SERIAL_NUMBER")
     return AroThermModbus::TextKind::SERIAL_NUMBER;
+  if (s == "MODE")
+    return AroThermModbus::TextKind::MODE;
+  if (s == "DEMAND_STATE")
+    return AroThermModbus::TextKind::DEMAND_STATE;
+  if (s == "RUN_PHASE")
+    return AroThermModbus::TextKind::RUN_PHASE;
+  if (s == "TEST_PROGRAM")
+    return AroThermModbus::TextKind::TEST_PROGRAM;
+  if (s == "FAULT_CODE")
+    return AroThermModbus::TextKind::FAULT_CODE;
   fprintf(stderr, "unknown text kind %s\n", s.c_str());
   exit(2);
 }
@@ -108,6 +120,8 @@ int main() {
   std::vector<std::unique_ptr<esphome::sensor::Sensor>> sensors;
   std::vector<TextDef> text_defs;
   std::vector<std::unique_ptr<esphome::text_sensor::TextSensor>> text_sensors;
+  std::vector<uint16_t> binary_regs;
+  std::vector<std::unique_ptr<esphome::binary_sensor::BinarySensor>> binary_sensors;
   std::unique_ptr<Harness> component;
   uint32_t now_us = 1000000;
 
@@ -131,6 +145,13 @@ int main() {
       component->add_text_sensor(text_defs[i].reg, text_defs[i].kind, s.get());
       text_sensors.push_back(std::move(s));
     }
+    binary_sensors.clear();
+    for (size_t i = 0; i < binary_regs.size(); i++) {
+      auto s = std::make_unique<esphome::binary_sensor::BinarySensor>();
+      s->on_publish = [i](bool v) { printf("Q %zu %d\n", i, v ? 1 : 0); };
+      component->add_binary_sensor(binary_regs[i], s.get());
+      binary_sensors.push_back(std::move(s));
+    }
   };
   rebuild();
 
@@ -153,6 +174,11 @@ int main() {
       std::string reg, kind;
       in >> reg >> kind;
       text_defs.push_back({(uint16_t) std::stoul(reg, nullptr, 16), parse_kind(kind)});
+      rebuild();
+    } else if (cmd == "Y") {
+      std::string reg;
+      in >> reg;
+      binary_regs.push_back((uint16_t) std::stoul(reg, nullptr, 16));
       rebuild();
     } else if (cmd == "B") {
       std::string hex;

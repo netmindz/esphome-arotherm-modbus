@@ -107,8 +107,8 @@ pin works if you wire elsewhere.
 The bus repeats every register about once every 1.2 seconds. A numeric
 sensor is published when its register changes, and an unchanged value is
 republished once a minute, so Home Assistant sees changes within a poll
-without receiving 60-odd identical states a second. The text sensors are
-published only when they change. Set the interval with `heartbeat`:
+without receiving 60-odd identical states a second. Text and binary
+(on/off) sensors are published only when they change. Set the interval with `heartbeat`:
 
 ```yaml
 arotherm_modbus:
@@ -216,7 +216,7 @@ sensors step through.
 | `Building Circuit Flow Target` | `0x2001` | l/h, raw - the flow the outdoor unit asks for: 1205 l/h whenever a demand is active, `0` otherwise. With the pump at 100% a restrictive circuit can fall short of it |
 | `Building Pump Power` | `0x1003` (write) | %, `/10` - the pump command |
 | `Heat Output` | `0x1014` (write) | W, unsigned - the heat output the controller computes from flow and the *calibrated* flow/return pair, and the input to the outdoor unit's defrost decision. Inherits the calibration offset, so it reads low at small differentials (18-19% at 1.8 K with a -0.3125 K offset). Non-zero only while the compressor runs |
-| `Hot Water Mode Active` | `0x1012` (write) | `1` while the outdoor unit is in hot-water mode; its edges are the moment the diverter valve moves |
+| `Hot Water Mode Active` | `0x1012` (write) | **binary** - on while the outdoor unit is in hot-water mode; its edges are the moment the diverter valve moves |
 
 **Electrical**
 
@@ -231,23 +231,27 @@ sensors step through.
 
 | HA sensor | register | notes |
 |---|---|---|
-| `Demand Mode` | `0x1000` (write) | the controller's command: `0` idle, `1` space heating, `2` hot water, `4` installer test program, `5` defrost (initiated by the outdoor unit and acknowledged by the controller), `6` re-initialise (for a few seconds after the controller regains an outdoor unit it had lost) |
-| `Outdoor Mode` | `0x2000` | the mode the outdoor unit is actually in, in the same codes. Follows `Demand Mode` 1.2 s later from idle, 91.2 s later on a heating/hot-water changeover with the compressor running (the moment the diverter valve moves), and originates `5` for a defrost |
-| `Demand State` | `0x2144` | the outdoor unit's demand and defrost state machine: `0` idle, `1` pre-run (60 s of pump and fan before the compressor), `3` running, `4` fan run-on after a stop (64 s, or 604 s at an air inlet of about 6 °C or below), and `5` `6` `7` `8` `9` `11` for the stages of a defrost. Both demand edges land within a second of the `Demand Mode` write |
-| `Run Phase` | `0x2015` | `0` idle, `1` a heating or hot-water episode in progress, `6` post-episode lockout. Holds `1` across many demand cycles inside one long heating call, so it does **not** mean the compressor is running - use `Demand Mode`, `Demand State` or `Compressor Speed` for that |
+| `Demand Mode` | `0x1000` (write) | **text** - the controller's command: `Idle`, `Space heating`, `Hot water`, `Test program` (installer test program), `Defrost` (initiated by the outdoor unit and acknowledged by the controller), `Re-initialise` (for a few seconds after the controller regains an outdoor unit it had lost) |
+| `Outdoor Mode` | `0x2000` | **text** - the mode the outdoor unit is actually in, in the same names. Follows `Demand Mode` 1.2 s later from idle, 91.2 s later on a heating/hot-water changeover with the compressor running (the moment the diverter valve moves), and originates `Defrost` |
+| `Demand State` | `0x2144` | **text** - the outdoor unit's demand and defrost state machine: `Idle`, `Pre-run` (60 s of pump and fan before the compressor), `Running`, `Fan run-on` after a stop (64 s, or 604 s at an air inlet of about 6 °C or below), then for the stages of a defrost `Defrost: prepare`, `Defrost: valve reversing`, `Defrost: melt`, `Defrost: valve returning`, `Defrost: settle`, `Defrost: recovery`. Both demand edges land within a second of the `Demand Mode` write |
+| `Run Phase` | `0x2015` | **text** - `Idle`, `Episode` (a heating or hot-water episode in progress), `Lockout` (post-episode), `Leaving lockout` (a few seconds on the way back to `Idle`). Holds `Episode` across many demand cycles inside one long heating call, so it does **not** mean the compressor is running - use `Demand Mode`, `Demand State` or `Compressor Speed` for that |
 | `Demand Window` | `0x215C` | `150` from the start hand-off until 482 s after the compressor stops, else `0` |
 | `Lockout Duration` | `0x221D`:`0x221E` (float) | s - a stored `480.0`: how long the drive stays awake after the compressor stops, and how long `Run Phase` takes to unwind after an episode. It is not a restart lock - see `Hold-off Countdown` |
 | `Hold-off Countdown` | `0x211C` | s - the outdoor unit's minimum off-time, enforced by the outdoor unit itself: 180 s from every compressor stop (a demand raised earlier is accepted in the poll it reaches 0), and 485 s from the moment a lost controller is heard again, after which `Fault Code` clears |
-| `Episode Active` | `0x1004` (write) | *(commented out in the example)* `1` while the controller runs a heating or hot-water episode; `Run Phase` follows it 1-6 polls later |
-| `Lockout Flag` | `0x2121` | *(commented out in the example)* `0` from the start hand-off until 480 s after the compressor stops, `1` otherwise |
-| `Re-initialise Flag` | `0x1018` (write) | *(commented out in the example)* `1` together with `Demand Mode` 6 |
+| `Episode Active` | `0x1004` (write) | *(commented out in the example)* **binary** - on while the controller runs a heating or hot-water episode; `Run Phase` follows it 1-6 polls later |
+| `Lockout Flag` | `0x2121` | *(commented out in the example)* **binary** - off from the start hand-off until 480 s after the compressor stops, on otherwise |
+| `Re-initialise Flag` | `0x1018` (write) | *(commented out in the example)* **binary** - on together with `Demand Mode` `Re-initialise` |
+
+A code that has not been seen before is not guessed at: it shows as
+`Code N`, e.g. `Code 10` for the one `Demand State` value never observed.
+Please report one if it turns up.
 
 **Defrost**
 
 | HA sensor | register | notes |
 |---|---|---|
-| `Defrost Sequence` | `0x2006` | `1` for the **whole** defrost, from preparation to recovery (`Demand State` `5` to `11`): the window in which heat is taken out of the house, and the one to drive an automation off |
-| `Defrost Active` | `0x2131` | `1` only while the refrigerant circuit is reversed (`Demand State` `6` to `8`) |
+| `Defrost Sequence` | `0x2006` | **binary** - on for the **whole** defrost, from preparation to recovery (`Demand State` `Defrost: prepare` to `Defrost: recovery`): the window in which heat is taken out of the house, and the one to drive an automation off |
+| `Defrost Active` | `0x2131` | **binary** - on only while the refrigerant circuit is reversed (`Demand State` `Defrost: valve reversing` to `Defrost: valve returning`) |
 | `Defrost Capacity Loss` | `0x2160`:`0x2161` (float) | % - `100 x (1 - Heat Output / Defrost Reference Heat Output)`. **A defrost is commanded once this has been at or above 15 for 60 s.** Negative values are real (output above the reference); frozen for 300 s after a compressor speed change; `0` while the coil is above freezing |
 | `Defrost Reference Heat Output` | `0x2147` | W, unsigned - the clean-coil reference: the mean `Heat Output` over 180 s of steady compressor speed, taken once the frost model is live, then rescaled with compressor speed |
 | `Defrost Reference Attempt` | `0x2148` | which attempt at taking that reference this is; `1` means the first try, values up to 4 have been seen. `0` until 600 s after the previous defrost |
@@ -261,9 +265,9 @@ in [`REGISTERS.md`](REGISTERS.md) sections 5.6 and 5.7.
 
 | HA sensor | register | notes |
 |---|---|---|
-| `Fault Code` | `0x2100` | the fault code shown on the Vaillant display, `65535` (`0xFFFF`) when there is none. Only one code has been seen so far: `9998`, F.9998 loss of communication, which the outdoor unit raises when a lost controller comes back and clears 485 s later. Other codes are expected to read the same way, but none has been seen to confirm it |
-| `Silent Mode Active` | `0x110D` (write) | `1` while the controller's noise-reduction program runs; the outdoor unit drops `Compressor Speed Max` to 84 rps for as long as it is set |
-| `Test Program` | `0x2005` | *(commented out in the example)* the step of an installer test program, `0` outside one: `4` air venting (P.06), `6` forced defrost (P.12) |
+| `Fault Code` | `0x2100` | **text** - the fault code as the Vaillant display shows it, e.g. `F.9998`, or `No fault`. Only one code has been seen so far: F.9998 loss of communication, which the outdoor unit raises when a lost controller comes back and clears 485 s later. Other codes are expected to read the same way, but none has been seen to confirm it |
+| `Silent Mode Active` | `0x110D` (write) | **binary** - on while the controller's noise-reduction program runs; the outdoor unit drops `Compressor Speed Max` to 84 rps for as long as it is set |
+| `Test Program` | `0x2005` | *(commented out in the example)* **text** - the step of an installer test program: `Air venting` (P.06), `Forced defrost` (P.12), `Off` outside one |
 
 An external power limit (EEBus) is not on this bus: the controller enforces
 it with `Demand Mode` and `Compressor Speed Command`, and cannot hold it
@@ -287,8 +291,8 @@ and publishing it scaled would put a plausible-looking wrong number in Home
 Assistant: `0x8000` on a temperature is -2048 °C, and `0xFFFF` on the water
 pressure is -0.1 bar. Neither is published, so the entity stays unknown.
 `0x8000` is treated this way on every temperature register; `Water Pressure`
-also treats `0xFFFF` this way. `Fault Code` does publish `0xFFFF`, because
-there it means "no fault".
+also treats `0xFFFF` this way. `Fault Code` reads `0xFFFF` when there is no
+fault, and shows it as `No fault`.
 
 ### Differences between units
 

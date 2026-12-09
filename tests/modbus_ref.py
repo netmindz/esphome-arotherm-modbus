@@ -120,20 +120,35 @@ class SensorSpec:
     no_value: int | None = None  # raw word meaning "no such sensor on this unit"
 
 
-def load_sensors(path: str = COMPONENT_INIT) -> list[SensorSpec]:
-    """SensorDef(key, register, scale, ...) entries of SENSORS in __init__.py,
+def _table(name: str, path: str):
+    """The calls listed in the module-level `name = [...]` of __init__.py,
     read with ast so ESPHome does not need to be installed."""
     tree = ast.parse(open(path).read(), path)
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "SENSORS" for t in node.targets):
-            specs = []
-            for call in node.value.elts:
-                key, register, scale = (ast.literal_eval(a) for a in call.args[:3])
-                no_value = next((ast.literal_eval(kw.value) for kw in call.keywords
-                                 if kw.arg == "no_value"), None)
-                specs.append(SensorSpec(key, register, scale, no_value))
-            return specs
-    raise RuntimeError("no SENSORS table in " + path)
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+            return node.value.elts
+    raise RuntimeError("no %s table in %s" % (name, path))
+
+
+def load_sensors(path: str = COMPONENT_INIT) -> list[SensorSpec]:
+    """SensorDef(key, register, scale, ...) entries of SENSORS."""
+    specs = []
+    for call in _table("SENSORS", path):
+        key, register, scale = (ast.literal_eval(a) for a in call.args[:3])
+        no_value = next((ast.literal_eval(kw.value) for kw in call.keywords
+                         if kw.arg == "no_value"), None)
+        specs.append(SensorSpec(key, register, scale, no_value))
+    return specs
+
+
+def load_binary_sensors(path: str = COMPONENT_INIT) -> list[tuple[str, int]]:
+    """(key, register) of every BinarySensorDef in BINARY_SENSORS."""
+    return [tuple(ast.literal_eval(a) for a in call.args[:2]) for call in _table("BINARY_SENSORS", path)]
+
+
+def load_text_sensors(path: str = COMPONENT_INIT) -> list[tuple[str, int, str]]:
+    """(key, register, kind) of every TextSensorDef in TEXT_SENSORS."""
+    return [tuple(ast.literal_eval(a) for a in call.args[:3]) for call in _table("TEXT_SENSORS", path)]
 
 
 def signed16(raw: int) -> int:
@@ -165,6 +180,51 @@ def scale_value(scale: str, raw: int) -> float:
 
 
 # --------------------------------------------------------------------------
+# Text: codes by name, per REGISTERS.md
+
+
+CODE_NAMES = {
+    # 4.1 0x1000 / 4.4 0x2000
+    "mode": {0: "Idle", 1: "Space heating", 2: "Hot water", 4: "Test program", 5: "Defrost", 6: "Re-initialise"},
+    # 5.1
+    "demand_state": {0: "Idle", 1: "Pre-run", 3: "Running", 4: "Fan run-on", 5: "Defrost: prepare",
+                     6: "Defrost: valve reversing", 7: "Defrost: melt", 8: "Defrost: valve returning",
+                     9: "Defrost: settle", 11: "Defrost: recovery"},
+    # 5.9
+    "run_phase": {0: "Idle", 1: "Episode", 2: "Leaving lockout", 4: "Leaving lockout", 6: "Lockout"},
+    # 5.13
+    "test_program": {0: "Off", 4: "Air venting", 6: "Forced defrost"},
+}
+
+# 5.8
+RAMP_STATES = {0: "Off", 1: "Starting", 5: "At speed", 9: "Ramping up", 17: "Ramping down",
+               16: "Ramping down to stop"}
+RAMP_BITS = {0: "drive on", 2: "at speed", 3: "ramping up", 4: "ramping down"}
+
+# Registers each text kind reads, starting at its own.
+TEXT_SPAN = {"firmware_version": 3, "serial_number": 18}
+
+
+def text_of(kind: str, regs: list[int]) -> str | None:
+    """The text a text sensor of this kind shows for its registers, or None
+    when there is nothing to publish."""
+    raw = regs[0]
+    if kind == "firmware_version":
+        return "%d.%d.%d" % tuple(regs[:3])
+    if kind == "serial_number":
+        chars = bytes([regs[0] & 0xFF]) + b"".join(bytes([r >> 8, r & 0xFF]) for r in regs[1:18])
+        text = "".join(chr(c) for c in chars if 0x21 <= c <= 0x7E and c != ord("<"))
+        return text or None
+    if kind == "compressor_ramp_state":
+        if raw in RAMP_STATES:
+            return RAMP_STATES[raw]
+        return ", ".join(RAMP_BITS.get(b, "bit %d" % b) for b in range(16) if raw >> b & 1)
+    if kind == "fault_code":
+        return "No fault" if raw == 0xFFFF else "F.%d" % raw
+    return CODE_NAMES[kind].get(raw, "Code %d" % raw)
+
+
+# --------------------------------------------------------------------------
 # Decoder
 
 
@@ -181,9 +241,13 @@ class ReferenceDecoder:
     """Feed it ADUs in bus order; it returns what the component should
     publish and log for each."""
 
-    def __init__(self, sensors: list[SensorSpec]):
+    def __init__(self, sensors: list[SensorSpec], binary_sensors=None, text_sensors=None):
         self.sensors = sensors
+        self.binary_sensors = binary_sensors or []
+        self.text_sensors = text_sensors or []
         self.last_request: tuple[int, int] | None = None
+        # binary and text sensors publish only on change
+        self.last_state: dict[str, bool | str] = {}
 
     def block_of(self, adu: bytes):
         """(start_register, [raw register values]) carried by a data-bearing
@@ -213,8 +277,10 @@ class ReferenceDecoder:
         return None
 
     def feed(self, adu: bytes):
-        """-> (publishes, regs_dump). publishes is [(key, value)] in sensor
-        table order; regs_dump is the expected `regs=[...]` log text or ''."""
+        """-> (publishes, regs_dump). publishes is [(key, value)]: numeric
+        sensors in table order with a float value every poll, then binary
+        sensors (bool) and text sensors (str) in theirs, each only when it
+        changes. regs_dump is the expected `regs=[...]` log text or ''."""
         request_before = self.last_request
         block = self.block_of(adu)
         if block is None:
@@ -239,6 +305,22 @@ class ReferenceDecoder:
             if regs[i] == s.no_value or (s.scale == "d2c" and regs[i] == 0x8000):
                 continue
             publishes.append((s.key, scale_value(s.scale, regs[i])))
+        changed = []
+        for key, register in self.binary_sensors:
+            i = register - start
+            if 0 <= i < len(regs):
+                changed.append((key, regs[i] != 0))
+        for key, register, kind in self.text_sensors:
+            i = register - start
+            span = TEXT_SPAN.get(kind, 1)
+            if 0 <= i and i + span <= len(regs):
+                text = text_of(kind, regs[i:i + span])
+                if text is not None:
+                    changed.append((key, text))
+        for key, value in changed:
+            if self.last_state.get(key) != value or key not in self.last_state:
+                self.last_state[key] = value
+                publishes.append((key, value))
         # The debug dump only names registers it can place with certainty:
         # a read response needs the matching request seen just before it.
         dump = ""

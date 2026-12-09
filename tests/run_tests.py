@@ -12,12 +12,14 @@ decoding, and the debug log line are all the shipped code.
 What is checked:
 
   unit       the hand-written scenarios in unit_cases.py, each against its
-             explicit expected publishes (and the reference decoder).
+             explicit expected publishes (numeric, and binary and text where
+             the case lists them) and the reference decoder.
   datasets   every capture in data/datasets.json, replayed as one byte
              stream with no timing cues, must
                - frame into exactly the ADUs the capture holds,
                - publish exactly what the independent reference decoder in
-                 modbus_ref.py says (same sensors, same order, same values),
+                 modbus_ref.py says (same sensors, same order, same values;
+                 binary and text sensors too, which publish on change),
                - log the same regs=[...] dump the reference formats,
                - meet the dataset's own expectations in datasets.json,
                - give the same result with line noise injected between ADUs,
@@ -61,14 +63,8 @@ UNFRAMED_LOG = re.compile(r"UNFRAMED bytes=\d+ \[([0-9A-F ]+)\]$")
 ADU_LOG = re.compile(r"len=(\d+) \[([0-9A-F ]+)\](?: ascii=\[.*?\])?(?: regs=\[(.*)\])?$")
 
 
-def _text_sensors():
-    """(key, register, kind) of every TextSensorDef in the component."""
-    src = open(os.path.join(COMPONENT_DIR, "__init__.py")).read()
-    return [(k, int(reg, 16), kind) for k, reg, kind in
-            re.findall(r'TextSensorDef\("(\w+)", (0x[0-9A-Fa-f]+), "(\w+)"', src)]
-
-
-TEXT_SENSORS = _text_sensors()
+TEXT_SENSORS = modbus_ref.load_text_sensors()
+BINARY_SENSORS = modbus_ref.load_binary_sensors()
 
 # --------------------------------------------------------------------------
 # Building and driving the harness
@@ -105,6 +101,7 @@ def run_firmware(exe: str, sensors, streams: list[list[bytes]], heartbeats=None)
              + ("" if s.no_value is None else " %04X" % s.no_value)
              for s in sensors]
     lines += ["T %04X %s" % (reg, kind.upper()) for _, reg, kind in TEXT_SENSORS]
+    lines += ["Y %04X" % reg for _, reg in BINARY_SENSORS]
     for n, chunks in enumerate(streams):
         lines.append("N")
         if heartbeats and heartbeats[n] is not None:
@@ -131,6 +128,10 @@ def run_firmware(exe: str, sensors, streams: list[list[bytes]], heartbeats=None)
         elif line.startswith("X "):
             _, idx, text = line.split(" ", 2)
             cur.texts.append((TEXT_SENSORS[int(idx)][0], text))
+            cur.pending.append((TEXT_SENSORS[int(idx)][0], text))
+        elif line.startswith("Q "):
+            _, idx, value = line.split()
+            cur.pending.append((BINARY_SENSORS[int(idx)][0], value == "1"))
         elif line.startswith("P "):
             _, idx, value = line.split()
             cur.pending.append((sensors[int(idx)].key, float(value)))
@@ -152,7 +153,7 @@ def run_firmware(exe: str, sensors, streams: list[list[bytes]], heartbeats=None)
 
 
 def run_reference(sensors, adus: list[bytes]):
-    dec = modbus_ref.ReferenceDecoder(sensors)
+    dec = modbus_ref.ReferenceDecoder(sensors, BINARY_SENSORS, TEXT_SENSORS)
     return [dec.feed(a) for a in adus]
 
 
@@ -160,9 +161,20 @@ def run_reference(sensors, adus: list[bytes]):
 # Comparisons
 
 
+def _same_value(got, want) -> bool:
+    """Floats within TOLERANCE; binary (bool) and text (str) exactly."""
+    if isinstance(got, (bool, str)) or isinstance(want, (bool, str)):
+        return type(got) is type(want) and got == want
+    return abs(got - want) <= TOLERANCE
+
+
 def same_publishes(got, want) -> bool:
     return len(got) == len(want) and all(
-        gk == wk and abs(gv - wv) <= TOLERANCE for (gk, gv), (wk, wv) in zip(got, want))
+        gk == wk and _same_value(gv, wv) for (gk, gv), (wk, wv) in zip(got, want))
+
+
+def numeric(pubs):
+    return [(k, v) for k, v in pubs if not isinstance(v, (bool, str))]
 
 
 def compare_to_reference(run: Run, sensors, expected_adus: list[bytes], errors: list[str], label: str):
@@ -194,24 +206,31 @@ def summarize(run: Run, sensors) -> dict:
         shapes[shape] = shapes.get(shape, 0) + 1
         if len(adu) == 8 and adu[1] == modbus_ref.READ:
             last_request = ((adu[2] << 8) | adu[3], (adu[4] << 8) | adu[5])
-    values: dict[str, list[float]] = {}
+    values: dict[str, list] = {}
     for _, pubs, _ in run.adus:
         for k, v in pubs:
             values.setdefault(k, []).append(v)
-    r = lambda v: round(v, 4)  # noqa: E731
+    r = lambda v: round(float(v), 4)  # noqa: E731
+    # Numeric sensors, then binary sensors with off/on as 0/1 (published on
+    # change only, so "published" counts the changes plus the first).
+    keys = [s.key for s in sensors] + [k for k, _ in BINARY_SENSORS]
+    text_keys = [k for k, _, _ in TEXT_SENSORS]
     return {
         "adus": len(run.adus),
         "shapes": dict(sorted(shapes.items())),
-        "sensors": {s.key: {"published": len(values[s.key]), "first": r(values[s.key][0]),
-                            "last": r(values[s.key][-1]), "min": r(min(values[s.key])),
-                            "max": r(max(values[s.key]))}
-                    for s in sensors if s.key in values},
-        "never_published": [s.key for s in sensors if s.key not in values],
+        "sensors": {k: {"published": len(values[k]), "first": r(values[k][0]),
+                        "last": r(values[k][-1]), "min": r(min(values[k])),
+                        "max": r(max(values[k]))}
+                    for k in keys if k in values},
+        "texts": {k: {"published": len(values[k]), "first": values[k][0], "last": values[k][-1],
+                      "seen": sorted(set(values[k]))}
+                  for k in text_keys if k in values},
+        "never_published": [k for k in keys + text_keys if k not in values],
     }
 
 
 def check_expectations(summary: dict, expect: dict, errors: list[str], label: str):
-    published = summary["sensors"]
+    published = {**summary["sensors"], **summary["texts"]}
     for key in expect.get("published", []):
         if key not in published:
             errors.append("%s: %s was never published" % (label, key))
@@ -221,6 +240,13 @@ def check_expectations(summary: dict, expect: dict, errors: list[str], label: st
     for key, want in expect.get("values", {}).items():
         if key not in published:
             errors.append("%s: %s was never published (expected %s)" % (label, key, want))
+            continue
+        if "seen" in published[key]:
+            # text: every value shown is one of those expected
+            allowed = want if isinstance(want, list) else [want]
+            unexpected = [v for v in published[key]["seen"] if v not in allowed]
+            if unexpected:
+                errors.append("%s: %s showed %s, expected only %s" % (label, key, unexpected, allowed))
             continue
         lo, hi = (want, want) if not isinstance(want, list) else want
         for stat in ("min", "max"):
@@ -288,8 +314,9 @@ def test_datasets(exe, sensors, args, errors) -> int:
             errors.append("%s: no %s - run with --update to record it" % (name, os.path.relpath(golden, REPO)))
         elif json.load(open(golden)) != summary:
             want = json.load(open(golden))
-            diffs = [k for k in sorted(set(want["sensors"]) | set(summary["sensors"]))
-                     if want["sensors"].get(k) != summary["sensors"].get(k)]
+            diffs = [k for part in ("sensors", "texts")
+                     for k in sorted(set(want.get(part, {})) | set(summary[part]))
+                     if want.get(part, {}).get(k) != summary[part].get(k)]
             errors.append("%s: summary differs from %s (adus %s -> %s, shapes %s, sensors %s); "
                           "run with --update if intended"
                           % (name, os.path.relpath(golden, REPO), want["adus"], summary["adus"],
@@ -313,7 +340,8 @@ def test_unit(exe, sensors, args, errors) -> int:
         # own publish list is the whole check.
         if case.get("heartbeat_ms") is None:
             compare_to_reference(run, sensors, expected_adus, errors, case["name"])
-        got = [p for _, pubs, _ in run.adus for p in pubs]
+        every = [p for _, pubs, _ in run.adus for p in pubs]
+        got = numeric(every)
         if not same_publishes(got, case["publish"]):
             errors.append("%s:\n      published %s\n      expected  %s" % (case["name"], got, case["publish"]))
         if "unframed" in case and run.unframed != case["unframed"]:
@@ -321,6 +349,10 @@ def test_unit(exe, sensors, args, errors) -> int:
                           % (case["name"], run.unframed.hex(" "), case["unframed"].hex(" ")))
         if "text" in case and run.texts != case["text"]:
             errors.append("%s:\n      text published %s\n      expected       %s" % (case["name"], run.texts, case["text"]))
+        binary = [(k, v) for k, v in every if isinstance(v, bool)]
+        if "binary" in case and binary != case["binary"]:
+            errors.append("%s:\n      binary published %s\n      expected         %s"
+                          % (case["name"], binary, case["binary"]))
         if "adus" in case and len(run.adus) != case["adus"]:
             errors.append("%s: framed %d ADUs, expected %d" % (case["name"], len(run.adus), case["adus"]))
         print("  %-4s %s" % ("ok" if len(errors) == before else "FAIL", case["name"]))
@@ -342,7 +374,7 @@ def test_hygiene(sensors, errors) -> int:
         if name != "datasets.json" and name not in manifest:
             errors.append("data/%s is not listed in data/datasets.json" % name)
 
-    keys = {s.key for s in sensors} | {k for k, _, _ in TEXT_SENSORS}
+    keys = {s.key for s in sensors} | {k for k, _, _ in TEXT_SENSORS} | {k for k, _ in BINARY_SENSORS}
     in_block = False
     configured = set()
     for line in open(EXAMPLE_YAML):

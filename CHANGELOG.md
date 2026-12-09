@@ -9,6 +9,30 @@ configuration key, with the name used in the example
 
 ### Changed
 
+- **Breaking: codes are published by name.** `demand_mode`, `outdoor_mode`
+  (`Idle`, `Space heating`, `Hot water`, `Test program`, `Defrost`,
+  `Re-initialise`), `demand_state` (`Idle`, `Pre-run`, `Running`,
+  `Fan run-on`, `Defrost: prepare` ... `Defrost: recovery`), `run_phase`
+  (`Idle`, `Episode`, `Lockout`, `Leaving lockout`), `test_program`
+  (`Off`, `Air venting`, `Forced defrost`) and `fault_code` (`No fault`, or the
+  display's `F.9998`) are now text sensors instead of numbers. A code not
+  seen before shows as `Code N`. Home Assistant automations and templates
+  that compare these against numbers need updating to the names, and the
+  old numeric entities' history and statistics stop.
+- **Breaking: the seven 0/1 flags are binary sensors**: `episode_active`,
+  `hot_water_mode_active`, `reinitialise_flag`, `silent_mode_active`,
+  `defrost_sequence`, `lockout_flag` and `defrost_active`. Home Assistant
+  creates them as new `binary_sensor.` entities; remove the old `sensor.`
+  ones and point automations at the new ones (`on`/`off` instead of
+  `1`/`0`). Like text, they are published on change only.
+- **Units and device classes corrected.** `EEV Position` is in steps, not
+  degrees. `Building Pump Power` is a pump command in %, no longer a power
+  factor. `Fan1 Speed` has 0 decimals. The temperature *differences* in K -
+  `Delta T`, `Subcooling`, `Superheat`, `Flow-Return Calibration` - no
+  longer carry the temperature device class, which made Home Assistant
+  treat them as absolute temperatures and convert 2 K to about -271 °C.
+  Home Assistant may ask to fix the long-term statistics of these sensors
+  once after upgrading.
 - **Values are published when they change**, with unchanged ones
   republished every `heartbeat` (new option, default `60s`, at most
   `30min`). Before this, every register went to Home Assistant on every

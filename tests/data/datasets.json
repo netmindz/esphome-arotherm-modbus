@@ -31,7 +31,7 @@
     "return_temp": 26.75,
     "water_pressure": 1.3,
     "compressor_speed": 0,
-    "demand_mode": 0,
+    "demand_mode": "Idle",
     "building_circuit_flow": [
      985,
      993
@@ -40,7 +40,7 @@
     "lockout_duration": 480,
     "flow_return_calibration": 0.3125,
     "active_current": 0,
-    "demand_state": 0
+    "demand_state": "Idle"
    }
   }
  },
@@ -54,7 +54,7 @@
     "read-response 0x2100+98": 3
    },
    "values": {
-    "demand_mode": 0,
+    "demand_mode": "Idle",
     "compressor_speed": 0,
     "electric_power_consumption": 6,
     "flow_temp": [
@@ -71,14 +71,14 @@
   "description": "Standby (demand_mode 0, compressor off), 3 poll cycles.",
   "expect": {
    "values": {
-    "demand_mode": 0,
+    "demand_mode": "Idle",
     "compressor_speed": 0,
-    "run_phase": 0,
+    "run_phase": "Idle",
     "electric_power_consumption": 6,
     "flow_temp": 17.0625,
     "water_pressure": 1.4,
     "lockout_duration": 480,
-    "demand_state": 0,
+    "demand_state": "Idle",
     "fan_target_stable_time": 0,
     "flow_return_calibration": 0,
     "derated_temp_ceiling": 80
@@ -111,24 +111,24 @@
   "expect": {
    "values": {
     "demand_mode": [
-     0,
-     2
+     "Idle",
+     "Hot water"
     ],
     "requested_flow_temp": [
      20.375,
      80
     ],
     "run_phase": [
-     0,
-     1
+     "Idle",
+     "Episode"
     ],
     "building_circuit_flow": [
      0,
      277
     ],
     "demand_state": [
-     0,
-     1
+     "Idle",
+     "Pre-run"
     ]
    }
   }
@@ -140,7 +140,7 @@
   "description": "Domestic hot water, compressor running, 3 poll cycles.",
   "expect": {
    "values": {
-    "demand_mode": 2,
+    "demand_mode": "Hot water",
     "requested_flow_temp": 80,
     "compressor_speed": 60,
     "compressor_speed_target": 60,
@@ -151,7 +151,7 @@
     "flow_temp": 55.9375,
     "return_temp": 51.1875,
     "high_pressure": 19.1,
-    "demand_state": 3,
+    "demand_state": "Running",
     "active_current": 8.4,
     "fan_speed_target": 650,
     "delta_t": [
@@ -173,8 +173,8 @@
   "expect": {
    "values": {
     "demand_mode": [
-     0,
-     2
+     "Idle",
+     "Hot water"
     ],
     "requested_flow_temp": [
      0,
@@ -189,8 +189,8 @@
      60
     ],
     "demand_state": [
-     3,
-     4
+     "Running",
+     "Fan run-on"
     ],
     "fan_target_stable_time": [
      0,
@@ -206,7 +206,7 @@
   "description": "Space heating (demand_mode 1), compressor running, 3 poll cycles.",
   "expect": {
    "values": {
-    "demand_mode": 1,
+    "demand_mode": "Space heating",
     "requested_flow_temp": 29,
     "compressor_speed": [
      75.1,
@@ -218,7 +218,7 @@
      1389,
      1391
     ],
-    "demand_state": 3,
+    "demand_state": "Running",
     "flow_return_calibration": -0.25,
     "delta_t": [
      6.37,

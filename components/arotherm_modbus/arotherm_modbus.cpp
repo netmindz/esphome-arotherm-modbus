@@ -464,6 +464,18 @@ void AroThermModbus::publish_block_(const uint8_t *data, size_t header_len, uint
     rs.sensor->publish_state(scale_value_(rs.scale, raw));
   }
 
+  for (auto &bs : this->binary_sensors_) {
+    if (bs.register_address < base_register || bs.register_address >= base_register + count)
+      continue;
+    const size_t byte_off = header_len + ADU_REGISTER_FIELD_LEN * (bs.register_address - base_register);
+    const bool on = data[byte_off] != 0 || data[byte_off + 1] != 0;
+    if (bs.published && on == bs.last)
+      continue;
+    bs.published = true;
+    bs.last = on;
+    bs.sensor->publish_state(on);
+  }
+
   for (auto &ts : this->text_sensors_) {
     if (ts.register_address < base_register || ts.register_address >= base_register + count)
       continue;
@@ -495,8 +507,10 @@ void AroThermModbus::publish_block_(const uint8_t *data, size_t header_len, uint
       }
       if (text.empty())
         continue;
-    } else {
+    } else if (ts.kind == TextKind::COMPRESSOR_RAMP_STATE) {
       text = ramp_state_text_(reg(0));
+    } else {
+      text = code_text_(ts.kind, reg(0));
     }
     if (ts.published && text == ts.last)
       continue;
@@ -542,6 +556,72 @@ std::string AroThermModbus::ramp_state_text_(uint16_t raw) {
     }
   }
   return text;
+}
+
+// The names follow REGISTERS.md; a code it does not name is published as
+// "Code N" so it can be looked into rather than mistaken for a known state.
+std::string AroThermModbus::code_text_(TextKind kind, uint16_t raw) {
+  const char *name = nullptr;
+  switch (kind) {
+    case TextKind::MODE:
+      switch (raw) {
+        case 0: name = "Idle"; break;
+        case 1: name = "Space heating"; break;
+        case 2: name = "Hot water"; break;
+        case 4: name = "Test program"; break;
+        case 5: name = "Defrost"; break;
+        case 6: name = "Re-initialise"; break;
+        default: break;
+      }
+      break;
+    case TextKind::DEMAND_STATE:
+      switch (raw) {
+        case 0: name = "Idle"; break;
+        case 1: name = "Pre-run"; break;
+        case 3: name = "Running"; break;
+        case 4: name = "Fan run-on"; break;
+        case 5: name = "Defrost: prepare"; break;
+        case 6: name = "Defrost: valve reversing"; break;
+        case 7: name = "Defrost: melt"; break;
+        case 8: name = "Defrost: valve returning"; break;
+        case 9: name = "Defrost: settle"; break;
+        case 11: name = "Defrost: recovery"; break;
+        default: break;
+      }
+      break;
+    case TextKind::RUN_PHASE:
+      switch (raw) {
+        case 0: name = "Idle"; break;
+        case 1: name = "Episode"; break;
+        case 2:
+        case 4: name = "Leaving lockout"; break;
+        case 6: name = "Lockout"; break;
+        default: break;
+      }
+      break;
+    case TextKind::TEST_PROGRAM:
+      switch (raw) {
+        case 0: name = "Off"; break;
+        case 4: name = "Air venting"; break;
+        case 6: name = "Forced defrost"; break;
+        default: break;
+      }
+      break;
+    case TextKind::FAULT_CODE: {
+      if (raw == 0xFFFF)
+        return "No fault";
+      char buf[12];
+      snprintf(buf, sizeof(buf), "F.%u", (unsigned) raw);
+      return buf;
+    }
+    default:
+      break;
+  }
+  if (name != nullptr)
+    return name;
+  char buf[16];
+  snprintf(buf, sizeof(buf), "Code %u", (unsigned) raw);
+  return buf;
 }
 
 void AroThermModbus::decode_message_(const uint8_t *data, size_t len) {

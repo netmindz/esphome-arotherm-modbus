@@ -50,15 +50,13 @@ def expect_2000(n):
     div50 = lambda i: (i * 16 + 1) / 50  # noqa: E731
     div1000 = lambda i: (i * 16 + 1) / 1000  # noqa: E731
     table = [
-        ("outdoor_mode", 0x00, raw),
         ("building_circuit_flow_target", 0x01, raw), ("compressor_speed_max", 0x02, div10), ("compressor_speed_min", 0x03, div10),
-        ("test_program", 0x05, raw), ("defrost_sequence", 0x06, raw),
         ("compressor_inlet_temp", 0x07, d2c), ("compressor_outlet_temp", 0x08, d2c),
         ("eev_outlet_temp", 0x09, d2c), ("condensor_outlet_temp", 0x0A, d2c),
         ("air_inlet_temp", 0x0B, d2c), ("flow_temp", 0x0C, d2c), ("return_temp", 0x0D, d2c),
         ("low_pressure", 0x0E, div10), ("high_pressure", 0x0F, div10),
         ("compressor_speed", 0x10, div10), ("fan1_speed", 0x11, raw),
-        ("water_pressure", 0x13, div10), ("building_circuit_flow", 0x14, raw), ("run_phase", 0x15, raw),
+        ("water_pressure", 0x13, div10), ("building_circuit_flow", 0x14, raw),
         ("compressor_power", 0x18, raw),
         ("mains_voltage", 0x1B, div50), ("active_current", 0x1C, div1000),
     ]
@@ -102,10 +100,10 @@ def block_2100():
 
 
 EXPECT_2100 = [
-    ("fault_code", 9998.0), ("electric_power_consumption", 1234.0), ("holdoff_countdown", 120.0), ("eev_position", 350.0), ("lockout_flag", 1.0),
+    ("electric_power_consumption", 1234.0), ("holdoff_countdown", 120.0), ("eev_position", 350.0),
     ("compressor_speed_target", 45.6), ("fan_speed_target", 610.0), ("condensing_temp", 37.5),
     ("evaporating_temp", -5.0), ("subcooling", 3.75), ("superheat", -2.375), ("eev_position_status", -10.0),
-    ("defrost_active", 0.0), ("derated_temp_ceiling", 79.75), ("compressor_slew_limit", 0.2), ("demand_state", 3.0),
+    ("derated_temp_ceiling", 79.75), ("compressor_slew_limit", 0.2),
     ("compressor_speed_stable_time", 41.0), ("fan_target_stable_time", 2373.0),
     ("defrost_reference_heat_output", 2907.0), ("defrost_reference_attempt", 1.0),
     ("time_since_defrost", 40000.0),
@@ -150,16 +148,41 @@ def block_1000(n=26):
 
 
 EXPECT_1000 = [
-    ("demand_mode", 1.0), ("compressor_speed_command", 30.0), ("building_pump_power", 84.9),
-    ("episode_active", 1.0), ("condensor_inlet_temp", 40.0), ("outside_temp", -4.5),
-    ("building_circuit_flow_split", 1213.0), ("hot_water_mode_active", 1.0), ("heat_output", 2604.0),
-    ("reinitialise_flag", 0.0), ("requested_flow_temp", 35.0),
+    ("compressor_speed_command", 30.0), ("building_pump_power", 84.9),
+    ("condensor_inlet_temp", 40.0), ("outside_temp", -4.5),
+    ("building_circuit_flow_split", 1213.0), ("heat_output", 2604.0),
+    ("requested_flow_temp", 35.0),
 ]
 
 def block_2100_ramp(state):
     regs = block_2100()
     regs[0x4E] = state
     return regs
+
+
+def block_2100_with(**at):
+    """block_2100() with registers set by offset, e.g. block_2100_with(x44=5)."""
+    regs = block_2100()
+    for name, value in at.items():
+        regs[int(name[1:], 16)] = value
+    return regs
+
+
+def block_1000_mode(mode):
+    regs = block_1000()
+    regs[0x00] = mode
+    return regs
+
+
+def block_2000_codes(mode, test, phase):
+    """A 0x2000 block with outdoor_mode, test_program and run_phase set."""
+    regs = block_2000(34)
+    regs[0x00], regs[0x05], regs[0x15] = mode, test, phase
+    return regs
+
+
+# Text the first 0x2100 block of a run publishes, before the case's own.
+TEXT_2100 = [("fault_code", "F.9998"), ("demand_state", "Running")]
 
 
 def block_2200_version(n=73):
@@ -223,11 +246,59 @@ CASES = [
         "publish": expect_without(expect_2000(34), "water_pressure", "compressor_inlet_temp"),
     },
     {
-        "name": "0xFFFF is still published where it is a state, not a missing sensor",
-        "chunks": [request(0x2100, 98), response(block_2100_no_fault())],
-        # 0x2100 itself reads 0xFFFF in all but a few of this machine's polls:
-        # that is "no fault", and naming it no_value would hide the sensor.
-        "publish": [("fault_code", 65535.0)] + EXPECT_2100[1:],
+        "name": "fault code: 0xFFFF is no fault, anything else the display's F. code",
+        "chunks": [request(0x2100, 98), response(block_2100_no_fault()),
+                   request(0x2100, 98), response(block_2100()),
+                   request(0x2100, 98), response(block_2100_with(x00=1234))],
+        # 0x2100 reads 0xFFFF in all but a few of this machine's polls: that
+        # is "no fault", a state, not a missing sensor.
+        "publish": EXPECT_2100 * 3,
+        "text": [("fault_code", "No fault"), ("demand_state", "Running"), ("compressor_ramp_state", "Ramping up"),
+                 ("fault_code", "F.9998"), ("fault_code", "F.1234")],
+    },
+    {
+        "name": "binary: published on change only, and any non-zero word is on",
+        "chunks": [request(0x2100, 98), response(block_2100()),
+                   request(0x2100, 98), response(block_2100()),
+                   request(0x2100, 98), response(block_2100_with(x21=0, x31=1)),
+                   request(0x2100, 98), response(block_2100_with(x21=2, x31=1))],
+        "publish": EXPECT_2100 * 4,
+        "binary": [("lockout_flag", True), ("defrost_active", False),
+                   ("lockout_flag", False), ("defrost_active", True),
+                   ("lockout_flag", True)],
+    },
+    {
+        "name": "text: demand state by name, through a demand and a defrost; an unseen code is not guessed at",
+        "chunks": [x for state in (0, 1, 3, 4, 5, 6, 7, 8, 9, 11, 10)
+                   for x in (request(0x2100, 98), response(block_2100_with(x44=state)))],
+        "publish": EXPECT_2100 * 11,
+        "text": [("fault_code", "F.9998"), ("demand_state", "Idle"), ("compressor_ramp_state", "Ramping up")]
+                + [("demand_state", t) for t in ("Pre-run", "Running", "Fan run-on", "Defrost: prepare",
+                                                 "Defrost: valve reversing", "Defrost: melt",
+                                                 "Defrost: valve returning", "Defrost: settle",
+                                                 "Defrost: recovery", "Code 10")],
+    },
+    {
+        "name": "text: demand mode by name, from the 0x1000 write block",
+        "chunks": [x for mode in (0, 1, 2, 4, 5, 6, 3)
+                   for x in (write(0x1000, block_1000_mode(mode)), write_ack(0x1000, 26))],
+        "publish": EXPECT_1000 * 7,
+        "binary": [("episode_active", True), ("hot_water_mode_active", True), ("reinitialise_flag", False)],
+        "text": [("demand_mode", t) for t in ("Idle", "Space heating", "Hot water", "Test program", "Defrost",
+                                               "Re-initialise", "Code 3")],
+    },
+    {
+        "name": "text: outdoor mode, test program and run phase by name, from the 0x2000 block",
+        "chunks": [x for codes in ((1, 0, 1), (4, 4, 1), (4, 6, 6), (2, 6, 2), (2, 0, 4), (0, 0, 0), (7, 5, 3))
+                   for x in (request(0x2000, 34), response(block_2000_codes(*codes)))],
+        "publish": expect_2000(34) * 7,
+        "text": [("outdoor_mode", "Space heating"), ("test_program", "Off"), ("run_phase", "Episode"),
+                 ("outdoor_mode", "Test program"), ("test_program", "Air venting"),
+                 ("test_program", "Forced defrost"), ("run_phase", "Lockout"),
+                 ("outdoor_mode", "Hot water"), ("run_phase", "Leaving lockout"),
+                 ("test_program", "Off"),
+                 ("outdoor_mode", "Idle"), ("run_phase", "Idle"),
+                 ("outdoor_mode", "Code 7"), ("test_program", "Code 5"), ("run_phase", "Code 3")],
     },
     {
         "name": "bytes that are not a 0x03/0x10 message for slave 1 are logged as UNFRAMED, in order",
@@ -271,7 +342,7 @@ CASES = [
                    request(0x2100, 98), response(block_2100_ramp(0)),
                    request(0x2100, 98), response(block_2100_ramp(0x21))],
         "publish": EXPECT_2100 * 6,
-        "text": [("compressor_ramp_state", "At speed"), ("compressor_ramp_state", "Ramping down"),
+        "text": TEXT_2100 + [("compressor_ramp_state", "At speed"), ("compressor_ramp_state", "Ramping down"),
                  ("compressor_ramp_state", "Ramping down to stop"), ("compressor_ramp_state", "Off"),
                  ("compressor_ramp_state", "drive on, bit 5")],
     },
@@ -299,12 +370,12 @@ CASES = [
     {
         "name": "0x1100 write block: flow_return_calibration is signed and /16 (-5 -> -0.3125 K)",
         "chunks": [write(0x1100, block_1100()), write_ack(0x1100, 15)],
-        "publish": [("flow_return_calibration", -0.3125), ("silent_mode_active", 0.0)],
+        "publish": [("flow_return_calibration", -0.3125)],
     },
     {
         "name": "0x1100 write block with 14 registers (Split plus) still carries the calibration",
         "chunks": [write(0x1100, block_1100(0)[:14]), write_ack(0x1100, 14)],
-        "publish": [("flow_return_calibration", 0.0), ("silent_mode_active", 0.0)],
+        "publish": [("flow_return_calibration", 0.0)],
     },
     {
         "name": "read response attributed to its request (VWZ AI, 34 registers)",

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "esphome/core/component.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/time/real_time_clock.h"
@@ -54,6 +55,11 @@ class AroThermModbus : public Component {
     this->sensors_.push_back({register_address, scale, sensor, no_value, false, 0, 0});
   }
 
+  // A register that only ever reads 0 or 1. Any non-zero word is on.
+  void add_binary_sensor(uint16_t register_address, binary_sensor::BinarySensor *sensor) {
+    this->binary_sensors_.push_back({register_address, sensor, false, false});
+  }
+
   // Registers published as text rather than as a number.
   enum class TextKind : uint8_t {
     // Three consecutive registers, "major.minor.patch".
@@ -63,6 +69,18 @@ class AroThermModbus : public Component {
     // 28 ASCII characters: the low byte of this register, then both bytes of
     // each of the next 17, padded with '<'.
     SERIAL_NUMBER,
+    // Codes, published by name. A code not in the table is published as
+    // "Code N" rather than guessed at.
+    // 0x1000 and 0x2000: what the outdoor unit is asked to do / is doing.
+    MODE,
+    // 0x2144: the demand and defrost state machine.
+    DEMAND_STATE,
+    // 0x2015: the heating or hot-water episode.
+    RUN_PHASE,
+    // 0x2005: the installer test program step.
+    TEST_PROGRAM,
+    // 0x2100: "No fault", or the code as the Vaillant display shows it, "F.9998".
+    FAULT_CODE,
   };
 
   void add_text_sensor(uint16_t register_address, TextKind kind, text_sensor::TextSensor *sensor) {
@@ -116,6 +134,7 @@ class AroThermModbus : public Component {
   void publish_block_(const uint8_t *data, size_t header_len, uint16_t base_register, size_t count);
   static float scale_value_(Scale scale, int32_t raw);
   static std::string ramp_state_text_(uint16_t raw);
+  static std::string code_text_(TextKind kind, uint16_t raw);
   static uint16_t crc16_modbus_(const uint8_t *data, size_t len);
   static bool modbus_crc_valid_(const uint8_t *data, size_t len);
 
@@ -176,6 +195,15 @@ class AroThermModbus : public Component {
   bool should_publish_(RegisterSensor &rs, uint32_t raw);
   uint32_t heartbeat_us_{60000000};
   std::vector<RegisterSensor> sensors_;
+
+  // Binary sensors are published on change only, like text.
+  struct RegisterBinarySensor {
+    uint16_t register_address;
+    binary_sensor::BinarySensor *sensor;
+    bool published;
+    bool last;
+  };
+  std::vector<RegisterBinarySensor> binary_sensors_;
 
   // Text is published on change only: the bus repeats every register about
   // once a second, and a state string that has not moved is not news.

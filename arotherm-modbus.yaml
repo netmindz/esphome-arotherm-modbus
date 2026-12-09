@@ -171,7 +171,7 @@ arotherm_modbus:
     name: "Fault Code"
   silent_mode_active:
     name: "Silent Mode Active"
-  # The step of an installer test program; 0 outside one.
+  # The step of an installer test program; "Off" outside one.
   # test_program:
   #   name: "Test Program"
 
